@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kardpe · Hall of Frame</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:#fff;color:#111;font-family:"Helvetica Neue",Arial,sans-serif;overflow-x:hidden}
+  #hero{position:relative;height:100vh;height:100svh;min-height:460px;overflow:hidden;touch-action:pan-y;user-select:none}
+  .slide{position:absolute;left:50%;top:45%;cursor:pointer;display:block;max-width:none;-webkit-user-drag:none;
+    box-shadow:0 24px 50px -24px rgba(0,0,0,.3)}
+  #label{position:absolute;left:0;right:0;text-align:center;font-size:clamp(16px,2vw,26px);font-weight:300;letter-spacing:.14em}
+  #name{position:absolute;left:clamp(18px,3vw,48px);bottom:clamp(16px,3vh,36px);font-size:clamp(22px,3vw,40px);font-weight:300;letter-spacing:.08em}
+  #wall{display:flex;flex-wrap:wrap;gap:6px;padding:6px;--row:240px}
+  #wall:empty{display:none}
+  #wall::after{content:"";flex-grow:1000000}
+  #wall button{border:0;background:none;cursor:zoom-in;display:block;min-width:0}
+  #wall img{display:block;width:100%;height:auto}
+  @media (max-width:600px){#wall{--row:130px;gap:4px;padding:4px}}
+  #empty{position:absolute;left:0;right:0;top:45%;text-align:center;color:#999;font-size:14px;line-height:2;padding:0 24px}
+  #pick{position:fixed;right:16px;bottom:16px;background:#fff;border:1px solid #ddd;border-radius:99px;
+    padding:10px 22px;font:inherit;font-size:13px;color:#888;cursor:pointer}
+  [hidden]{display:none!important}
+  dialog{border:0;background:rgba(255,255,255,.97);width:100vw;height:100vh;height:100dvh;max-width:none;max-height:none;cursor:zoom-out}
+  dialog[open]{display:flex;align-items:center;justify-content:center}
+  dialog img{max-width:92vw;max-height:90vh}
+</style>
+</head>
+<body>
+<section id="hero">
+  <div id="stage"></div>
+  <div id="label"></div>
+  <h1 id="name"></h1>
+  <div id="empty" hidden>ยังไม่มีภาพ<br>ลากไฟล์ภาพมาวางเพื่อลองดูได้เลย</div>
+</section>
+<main id="wall"></main>
+<button id="pick" hidden>ลองใส่ภาพจากเครื่อง</button>
+<input id="file" type="file" accept="image/*" multiple hidden>
+<dialog id="view"><img alt=""></dialog>
+
+<script>
+/* ===== แก้ตรงนี้ได้ ===== */
+const NAME    = "Kardpe";
+const LABEL   = "fanArt NO: ";  // ข้อความใต้ภาพกลาง
+const SECONDS = 7;              // เวลาต่อหนึ่งภาพ ยิ่งมากยิ่งไหลช้า
+const FOLDER  = "art";          // ชื่อโฟลเดอร์ที่เก็บภาพ
+/* ======================= */
+
+const $ = s => document.querySelector(s);
+$("#name").textContent = NAME;
+const isImage = n => /\.(jpe?g|png|gif|webp|avif)$/i.test(n);
+const onGitHub = location.hostname.endsWith(".github.io");
+
+let art = [];          // ภาพทั้งหมด {src, ratio, no} เรียงจากเก่าไปใหม่
+let queue = [];        // ลำดับสุ่มสำหรับภาพที่ไหล
+let slides = [];
+let t = 0;
+
+/* สุ่มทีละรอบ ทุกภาพได้โชว์ครบก่อนเริ่มรอบใหม่ */
+function at(i){
+  while(queue.length <= i){
+    const round = art.slice();
+    for(let a = round.length - 1; a > 0; a--){
+      const b = Math.floor(Math.random() * (a + 1));
+      [round[a], round[b]] = [round[b], round[a]];
+    }
+    if(round.length > 1 && round[0] === queue[queue.length - 1]) round.push(round.shift());
+    queue.push(...round);
+  }
+  return queue[i];
+}
+
+function open(src){ $("#view img").src = src; $("#view").showModal(); }
+$("#view").onclick = () => $("#view").close();
+
+const SIZES = [1, .77, .54, .4, .32, .28];
+function draw(){
+  if(!art.length) return;
+  const W = $("#hero").clientWidth, H = $("#hero").clientHeight;
+  const narrow = W < 700, gap = W * (narrow ? .04 : .05);
+  const base = Math.floor(t), raw = t - base, N = 5;
+  const frac = raw - .85 * Math.sin(2 * Math.PI * raw) / (2 * Math.PI);  // ชะลอตอนภาพอยู่กลาง
+  const box = [];
+  for(let k = -N; k <= N; k++){
+    const item = at(base + k + N);
+    const d = Math.min(Math.abs(k - frac), 5), lo = Math.floor(d);
+    const size = SIZES[lo] + ((SIZES[lo+1] ?? SIZES[lo]) - SIZES[lo]) * (d - lo);
+    let h = H * .68 * size, w = h * item.ratio;
+    const max = W * (narrow ? .74 : .38) * size;
+    if(w > max){ w = max; h = w / item.ratio; }
+    box[k + N] = {item, w, h};
+  }
+  const step = i => box[i].w / 2 + gap + box[i+1].w / 2;
+  box[N].x = -frac * step(N);
+  for(let i = N + 1; i <= 2 * N; i++) box[i].x = box[i-1].x + step(i-1);
+  for(let i = N - 1; i >= 0; i--) box[i].x = box[i+1].x - step(i);
+  box.forEach((b, i) => {
+    const el = slides[i];
+    if(el.dataset.src !== b.item.src){ el.src = b.item.src; el.dataset.src = b.item.src; }
+    el.style.width = b.w + "px"; el.style.height = b.h + "px";
+    el.style.transform = `translate(${b.x - b.w/2}px, ${-b.h/2}px)`;
+  });
+  const mid = box[N + Math.round(frac)];
+  $("#label").textContent = LABEL + mid.item.no;
+  $("#label").style.top = (H * .45 + H * .34 + 20) + "px";
+}
+
+/* ลากหรือปัดซ้ายขวาเพื่อเลื่อนเองได้ */
+let dragX = null, moved = 0;
+const hero = $("#hero");
+hero.onpointerdown = e => { dragX = e.clientX; moved = 0; };
+addEventListener("pointermove", e => {
+  if(dragX === null) return;
+  const dx = e.clientX - dragX; dragX = e.clientX; moved += Math.abs(dx);
+  t = Math.max(0, t - dx / (hero.clientWidth * .35));
+});
+addEventListener("pointerup", () => dragX = null);
+addEventListener("pointercancel", () => dragX = null);
+
+const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+let last = null;
+function tick(now){
+  if(last !== null && !still && dragX === null && !$("#view").open)
+    t += Math.min(now - last, 100) / (SECONDS * 1000);
+  last = now;
+  draw();
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+
+const measure = src => new Promise(done => {
+  const img = new Image();
+  img.onload = () => done({src, ratio: img.naturalWidth / img.naturalHeight || 1});
+  img.onerror = () => done(null);
+  img.src = src;
+});
+
+/* แกลเลอรีด้านล่าง: เรียงชิดกันเต็มแถว ตามสัดส่วนของแต่ละไฟล์ */
+async function render(sources){
+  art = (await Promise.all(sources.map(measure))).filter(Boolean);
+  art.forEach((a, i) => a.no = i + 1);
+  queue = []; t = 0;
+  slides = art.length ? Array.from({length: 11}, () => {
+    const img = document.createElement("img");
+    img.className = "slide"; img.alt = ""; img.draggable = false;
+    img.onclick = () => { if(moved < 8) open(img.dataset.src); };
+    return img;
+  }) : [];
+  $("#stage").replaceChildren(...slides);
+  $("#wall").replaceChildren(...art.slice().reverse().map(a => {
+    const btn = document.createElement("button");
+    const img = document.createElement("img");
+    btn.style.flex = `${a.ratio} 1 calc(var(--row) * ${a.ratio})`;
+    btn.setAttribute("aria-label", LABEL + a.no);
+    img.src = a.src; img.alt = LABEL + a.no; img.loading = "lazy";
+    img.style.aspectRatio = a.ratio;
+    btn.onclick = () => open(a.src);
+    btn.append(img);
+    return btn;
+  }));
+  if(!art.length) $("#label").textContent = "";
+  $("#empty").hidden = art.length > 0;
+}
+/* บน GitHub Pages: อ่านรายชื่อไฟล์ในโฟลเดอร์ art อัตโนมัติ */
+async function loadFromGitHub(){
+  const owner = location.hostname.split(".")[0];
+  const first = location.pathname.split("/").filter(Boolean)[0];
+  const repo = first && !first.endsWith(".html") ? first : location.hostname;
+  const key = "gallery:" + owner + "/" + repo;
+  try{
+    const res = await fetch(`https://api.github.com/repos/${owner}/${repo}/contents/${FOLDER}`);
+    if(!res.ok) throw new Error(res.status);
+    const names = (await res.json())
+      .filter(f => f.type === "file" && isImage(f.name) && !/^[._]/.test(f.name))
+      .map(f => f.name)
+      .sort((a, b) => a.localeCompare(b, undefined, {numeric:true}));  // เลขน้อย = NO แรก
+    try{ localStorage.setItem(key, JSON.stringify(names)); }catch(e){}
+    return names;
+  }catch(e){
+    try{ return JSON.parse(localStorage.getItem(key)) || []; }catch(_){ return []; }
+  }
+}
+
+/* เปิดในเครื่อง: ลากวางเพื่อดูตัวอย่าง (ไม่ได้บันทึกไว้) */
+function preview(files){
+  const urls = [...files].filter(f => isImage(f.name)).map(f => URL.createObjectURL(f));
+  if(urls.length) render(art.map(a => a.src).concat(urls));
+}
+
+if(onGitHub){
+  loadFromGitHub().then(names => render(names.map(n => FOLDER + "/" + encodeURIComponent(n))));
+}else{
+  render([]);
+  $("#pick").hidden = false;
+  $("#pick").onclick = () => $("#file").click();
+  $("#file").onchange = e => preview(e.target.files);
+  addEventListener("dragover", e => e.preventDefault());
+  addEventListener("drop", e => { e.preventDefault(); preview(e.dataTransfer.files); });
+}
+</script>
+</body>
+</html>
