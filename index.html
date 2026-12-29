@@ -12,19 +12,20 @@
     box-shadow:0 24px 50px -24px rgba(0,0,0,.3)}
   #label{position:absolute;left:0;right:0;text-align:center;font-size:clamp(16px,2vw,26px);font-weight:300;letter-spacing:.14em}
   #name{position:absolute;left:clamp(18px,3vw,48px);bottom:clamp(16px,3vh,36px);font-size:clamp(22px,3vw,40px);font-weight:300;letter-spacing:.08em}
-  #wall{display:flex;flex-wrap:wrap;gap:6px;padding:6px;--row:240px}
-  #wall:empty{display:none}
-  #wall::after{content:"";flex-grow:1000000}
-  #wall button{border:0;background:none;cursor:zoom-in;display:block;min-width:0}
-  #wall img{display:block;width:100%;height:auto}
-  @media (max-width:600px){#wall{--row:130px;gap:4px;padding:4px}}
+  .grid{display:flex;flex-wrap:wrap;gap:6px;padding:6px;--row:240px}
+  .grid::after{content:"";flex-grow:1000000}
+  .grid button{border:0;background:none;cursor:zoom-in;display:block;min-width:0}
+  .grid img,.grid video{display:block;width:100%;height:auto}
+  h2{font-weight:300;font-size:clamp(16px,2vw,22px);letter-spacing:.3em;text-align:center;padding:72px 16px 28px}
+  #total{position:absolute;right:clamp(18px,3vw,48px);bottom:clamp(22px,4vh,42px);font-size:clamp(13px,1.4vw,18px);font-weight:300;letter-spacing:.12em;color:#555}
+  @media (max-width:600px){.grid{--row:130px;gap:4px;padding:4px}}
   #empty{position:absolute;left:0;right:0;top:45%;text-align:center;color:#999;font-size:14px;line-height:2;padding:0 24px}
-  #pick{position:fixed;right:16px;bottom:16px;background:#fff;border:1px solid #ddd;border-radius:99px;
+  #pick{position:fixed;right:16px;top:16px;z-index:2;background:#fff;border:1px solid #ddd;border-radius:99px;
     padding:10px 22px;font:inherit;font-size:13px;color:#888;cursor:pointer}
   [hidden]{display:none!important}
   dialog{border:0;background:rgba(255,255,255,.97);width:100vw;height:100vh;height:100dvh;max-width:none;max-height:none;cursor:zoom-out}
   dialog[open]{display:flex;align-items:center;justify-content:center}
-  dialog img{max-width:92vw;max-height:90vh}
+  dialog img,dialog video{max-width:92vw;max-height:90vh}
 </style>
 </head>
 <body>
@@ -32,12 +33,14 @@
   <div id="stage"></div>
   <div id="label"></div>
   <h1 id="name"></h1>
+  <div id="total"></div>
   <div id="empty" hidden>ยังไม่มีภาพ<br>ลากไฟล์ภาพมาวางเพื่อลองดูได้เลย</div>
 </section>
-<main id="wall"></main>
+<section id="videos" hidden><h2>VIDEO</h2><div class="grid" id="reel"></div></section>
+<section id="works" hidden><h2>ALL WORKS</h2><main class="grid" id="wall"></main></section>
 <button id="pick" hidden>ลองใส่ภาพจากเครื่อง</button>
-<input id="file" type="file" accept="image/*" multiple hidden>
-<dialog id="view"><img alt=""></dialog>
+<input id="file" type="file" accept="image/*,video/*" multiple hidden>
+<dialog id="view"><img alt=""><video controls muted loop playsinline></video></dialog>
 
 <script>
 /* ===== แก้ตรงนี้ได้ ===== */
@@ -50,9 +53,22 @@ const FOLDER  = "art";          // ชื่อโฟลเดอร์ที่
 const $ = s => document.querySelector(s);
 $("#name").textContent = NAME;
 const isImage = n => /\.(jpe?g|png|gif|webp|avif)$/i.test(n);
+const isVideo = n => /\.(mp4|webm|mov|m4v)$/i.test(n);
+const isMedia = n => isImage(n) || isVideo(n);
+
+/* อ่านวันที่จากชื่อไฟล์ เช่น 2026-12-29 หรือ IMG_20261229 (ใช้ปี พ.ศ. ก็ได้) */
+function dateOf(name){
+  const m = name.match(/(?<!\d)(20\d\d|25\d\d)[-_. ]?(0[1-9]|1[0-2])[-_. ]?(0[1-9]|[12]\d|3[01])(?!\d)/);
+  if(!m) return 0;
+  const year = +m[1] > 2400 ? +m[1] - 543 : +m[1];
+  return year * 10000 + +m[2] * 100 + +m[3];
+}
+/* เก่าไปใหม่: ดูวันที่ก่อน ถ้าวันเท่ากันหรือไม่มีวันที่ ดูเลขในชื่อ */
+const oldestFirst = (a, b) => dateOf(a.name) - dateOf(b.name) || a.name.localeCompare(b.name, undefined, {numeric:true});
 const onGitHub = location.hostname.endsWith(".github.io");
 
-let art = [];          // ภาพทั้งหมด {src, ratio, no} เรียงจากเก่าไปใหม่
+let art = [];          // ภาพนิ่ง {src, name, ratio, no} เรียงจากเก่าไปใหม่
+let all = [];          // ภาพและวิดีโอทั้งหมด
 let queue = [];        // ลำดับสุ่มสำหรับภาพที่ไหล
 let slides = [];
 let t = 0;
@@ -71,8 +87,15 @@ function at(i){
   return queue[i];
 }
 
-function open(src){ $("#view img").src = src; $("#view").showModal(); }
-$("#view").onclick = () => $("#view").close();
+const big = $("#view img"), player = $("#view video");
+function open(src, video){
+  big.hidden = !!video; player.hidden = !video;
+  if(video){ player.src = src; player.muted = true; player.play().catch(() => {}); }
+  else big.src = src;
+  $("#view").showModal();
+}
+$("#view").onclick = e => { if(e.target !== player) $("#view").close(); };
+$("#view").onclose = () => player.pause();
 
 const SIZES = [1, .77, .54, .4, .32, .28];
 function draw(){
@@ -129,17 +152,53 @@ function tick(now){
 }
 requestAnimationFrame(tick);
 
-const measure = src => new Promise(done => {
-  const img = new Image();
-  img.onload = () => done({src, ratio: img.naturalWidth / img.naturalHeight || 1});
-  img.onerror = () => done(null);
-  img.src = src;
+const measure = item => new Promise(done => {
+  const ok = (w, h) => done({...item, ratio: w / h || 16/9});
+  if(item.video){
+    const v = document.createElement("video");
+    v.preload = "metadata"; v.muted = true;
+    v.onloadedmetadata = () => ok(v.videoWidth, v.videoHeight);
+    v.onerror = () => done(null);
+    setTimeout(() => ok(16, 9), 6000);
+    v.src = item.src;
+  }else{
+    const img = new Image();
+    img.onload = () => ok(img.naturalWidth, img.naturalHeight);
+    img.onerror = () => done(null);
+    img.src = item.src;
+  }
 });
 
-/* แกลเลอรีด้านล่าง: เรียงชิดกันเต็มแถว ตามสัดส่วนของแต่ละไฟล์ */
-async function render(sources){
-  art = (await Promise.all(sources.map(measure))).filter(Boolean);
-  art.forEach((a, i) => a.no = i + 1);
+/* วิดีโอเล่นพรีวิวแบบปิดเสียง เฉพาะตอนที่อยู่บนจอ */
+const watcher = new IntersectionObserver(list => list.forEach(e => {
+  if(e.isIntersecting && !still) e.target.play().catch(() => {});
+  else e.target.pause();
+}), {threshold: .25});
+
+function tile(a){
+  const btn = document.createElement("button");
+  const el = document.createElement(a.video ? "video" : "img");
+  btn.style.flex = `${a.ratio} 1 calc(var(--row) * ${a.ratio})`;
+  btn.setAttribute("aria-label", LABEL + a.no);
+  el.style.aspectRatio = a.ratio;
+  if(a.video){
+    el.muted = true; el.loop = true; el.playsInline = true; el.preload = "metadata";
+    el.src = a.src + "#t=0.1";
+    watcher.observe(el);
+  }else{
+    el.src = a.src; el.alt = LABEL + a.no; el.loading = "lazy";
+  }
+  btn.onclick = () => open(a.src, a.video);
+  btn.append(el);
+  return btn;
+}
+
+/* แกลเลอรีด้านล่าง: ใหม่สุดอยู่บนสุด */
+async function render(files){
+  all = (await Promise.all(files.map(f => measure({...f, video: isVideo(f.name)})))).filter(Boolean);
+  all.sort(oldestFirst);
+  all.forEach((a, i) => a.no = i + 1);
+  art = all.filter(a => !a.video);
   queue = []; t = 0;
   slides = art.length ? Array.from({length: 11}, () => {
     const img = document.createElement("img");
@@ -148,20 +207,17 @@ async function render(sources){
     return img;
   }) : [];
   $("#stage").replaceChildren(...slides);
-  $("#wall").replaceChildren(...art.slice().reverse().map(a => {
-    const btn = document.createElement("button");
-    const img = document.createElement("img");
-    btn.style.flex = `${a.ratio} 1 calc(var(--row) * ${a.ratio})`;
-    btn.setAttribute("aria-label", LABEL + a.no);
-    img.src = a.src; img.alt = LABEL + a.no; img.loading = "lazy";
-    img.style.aspectRatio = a.ratio;
-    btn.onclick = () => open(a.src);
-    btn.append(img);
-    return btn;
-  }));
+  const newest = all.slice().reverse();
+  watcher.disconnect();
+  $("#reel").replaceChildren(...newest.filter(a => a.video).map(tile));
+  $("#wall").replaceChildren(...newest.filter(a => !a.video).map(tile));
+  $("#videos").hidden = !$("#reel").children.length;
+  $("#works").hidden = !art.length;
   if(!art.length) $("#label").textContent = "";
-  $("#empty").hidden = art.length > 0;
+  $("#total").textContent = all.length ? "fanArt total: " + all.length : "";
+  $("#empty").hidden = all.length > 0;
 }
+
 /* บน GitHub Pages: อ่านรายชื่อไฟล์ในโฟลเดอร์ art อัตโนมัติ */
 async function loadFromGitHub(){
   const owner = location.hostname.split(".")[0];
@@ -172,9 +228,8 @@ async function loadFromGitHub(){
     const res = await fetch(`https://api.github.com/repos/${owner}/${repo}/contents/${FOLDER}`);
     if(!res.ok) throw new Error(res.status);
     const names = (await res.json())
-      .filter(f => f.type === "file" && isImage(f.name) && !/^[._]/.test(f.name))
-      .map(f => f.name)
-      .sort((a, b) => a.localeCompare(b, undefined, {numeric:true}));  // เลขน้อย = NO แรก
+      .filter(f => f.type === "file" && isMedia(f.name) && !/^[._]/.test(f.name))
+      .map(f => f.name);
     try{ localStorage.setItem(key, JSON.stringify(names)); }catch(e){}
     return names;
   }catch(e){
@@ -184,12 +239,12 @@ async function loadFromGitHub(){
 
 /* เปิดในเครื่อง: ลากวางเพื่อดูตัวอย่าง (ไม่ได้บันทึกไว้) */
 function preview(files){
-  const urls = [...files].filter(f => isImage(f.name)).map(f => URL.createObjectURL(f));
-  if(urls.length) render(art.map(a => a.src).concat(urls));
+  const added = [...files].filter(f => isMedia(f.name)).map(f => ({src: URL.createObjectURL(f), name: f.name}));
+  if(added.length) render(all.concat(added));
 }
 
 if(onGitHub){
-  loadFromGitHub().then(names => render(names.map(n => FOLDER + "/" + encodeURIComponent(n))));
+  loadFromGitHub().then(names => render(names.map(n => ({src: FOLDER + "/" + encodeURIComponent(n), name: n}))));
 }else{
   render([]);
   $("#pick").hidden = false;
