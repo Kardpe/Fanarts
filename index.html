@@ -26,9 +26,14 @@
   dialog{border:0;background:rgba(255,255,255,.97);width:100vw;height:100vh;height:100dvh;max-width:none;max-height:none;cursor:zoom-out}
   dialog[open]{display:flex;align-items:center;justify-content:center}
   dialog img,dialog video{max-width:92vw;max-height:90vh}
+  #loading{position:fixed;inset:0;z-index:10;background:#fff;display:flex;align-items:center;justify-content:center;
+    font-size:clamp(32px,6vw,64px);font-weight:200;letter-spacing:.12em;font-variant-numeric:tabular-nums;transition:opacity .6s}
+  #loading.done{opacity:0;pointer-events:none}
+  body.busy{overflow:hidden}
 </style>
 </head>
-<body>
+<body class="busy">
+<div id="loading" role="status">0%</div>
 <section id="hero">
   <div id="stage"></div>
   <div id="label"></div>
@@ -56,15 +61,8 @@ const isImage = n => /\.(jpe?g|png|gif|webp|avif)$/i.test(n);
 const isVideo = n => /\.(mp4|webm|mov|m4v)$/i.test(n);
 const isMedia = n => isImage(n) || isVideo(n);
 
-/* อ่านวันที่จากชื่อไฟล์ เช่น 2026-12-29 หรือ IMG_20261229 (ใช้ปี พ.ศ. ก็ได้) */
-function dateOf(name){
-  const m = name.match(/(?<!\d)(20\d\d|25\d\d)[-_. ]?(0[1-9]|1[0-2])[-_. ]?(0[1-9]|[12]\d|3[01])(?!\d)/);
-  if(!m) return 0;
-  const year = +m[1] > 2400 ? +m[1] - 543 : +m[1];
-  return year * 10000 + +m[2] * 100 + +m[3];
-}
-/* เก่าไปใหม่: ดูวันที่ก่อน ถ้าวันเท่ากันหรือไม่มีวันที่ ดูเลขในชื่อ */
-const oldestFirst = (a, b) => dateOf(a.name) - dateOf(b.name) || a.name.localeCompare(b.name, undefined, {numeric:true});
+/* เรียงตามเลขในชื่อไฟล์ เลขมากอยู่บน */
+const byName = (a, b) => a.name.localeCompare(b.name, undefined, {numeric:true});
 const onGitHub = location.hostname.endsWith(".github.io");
 
 let art = [];          // ภาพนิ่ง {src, name, ratio, no} เรียงจากเก่าไปใหม่
@@ -165,6 +163,7 @@ const measure = item => new Promise(done => {
     const img = new Image();
     img.onload = () => ok(img.naturalWidth, img.naturalHeight);
     img.onerror = () => done(null);
+    setTimeout(() => ok(4, 3), 20000);
     img.src = item.src;
   }
 });
@@ -194,9 +193,21 @@ function tile(a){
 }
 
 /* แกลเลอรีด้านล่าง: ใหม่สุดอยู่บนสุด */
+function progress(p){ $("#loading").textContent = Math.floor(p) + "%"; }
+function ready(){
+  progress(100);
+  $("#loading").classList.add("done");
+  document.body.classList.remove("busy");
+}
+
 async function render(files){
-  all = (await Promise.all(files.map(f => measure({...f, video: isVideo(f.name)})))).filter(Boolean);
-  all.sort(oldestFirst);
+  let loaded = 0;
+  all = (await Promise.all(files.map(async f => {
+    const item = await measure({...f, video: isVideo(f.name)});
+    progress(++loaded / files.length * 100);
+    return item;
+  }))).filter(Boolean);
+  all.sort(byName);
   all.forEach((a, i) => a.no = i + 1);
   art = all.filter(a => !a.video);
   queue = []; t = 0;
@@ -216,6 +227,7 @@ async function render(files){
   if(!art.length) $("#label").textContent = "";
   $("#total").textContent = all.length ? "fanArt total: " + all.length : "";
   $("#empty").hidden = all.length > 0;
+  ready();
 }
 
 /* บน GitHub Pages: อ่านรายชื่อไฟล์ในโฟลเดอร์ art อัตโนมัติ */
