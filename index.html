@@ -30,10 +30,19 @@
     font-size:clamp(32px,6vw,64px);font-weight:200;letter-spacing:.12em;font-variant-numeric:tabular-nums;transition:opacity .6s}
   #loading.done{opacity:0;pointer-events:none}
   body.busy{overflow:hidden}
+  .cap,#viewcap{display:block;font-size:12px;font-weight:300;color:#666;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .cap{padding:6px 4px 10px}
+  .grid button{align-self:flex-start}
+  #search{position:fixed;left:16px;top:16px;z-index:2;width:190px;background:#fff;border:1px solid #ddd;border-radius:99px;
+    padding:10px 18px;font:inherit;font-size:16px;font-weight:300;color:#111}
+  #none{text-align:center;color:#999;padding:72px 16px 50vh}
+  #viewcap{position:absolute;left:16px;right:16px;bottom:12px}
+  body.searching #works{min-height:100vh}
 </style>
 </head>
 <body class="busy">
 <div id="loading" role="status">0%</div>
+<input id="search" type="search" inputmode="numeric" placeholder="ค้นหา NO." aria-label="ค้นหาเลขภาพ" autocomplete="off" hidden>
 <section id="hero">
   <div id="stage"></div>
   <div id="label"></div>
@@ -41,11 +50,12 @@
   <div id="total"></div>
   <div id="empty" hidden>ยังไม่มีภาพ<br>ลากไฟล์ภาพมาวางเพื่อลองดูได้เลย</div>
 </section>
+<div id="none" hidden>ไม่พบภาพหมายเลขนี้</div>
 <section id="videos" hidden><h2>VIDEO</h2><div class="grid" id="reel"></div></section>
 <section id="works" hidden><h2>ALL WORKS</h2><main class="grid" id="wall"></main></section>
 <button id="pick" hidden>ลองใส่ภาพจากเครื่อง</button>
 <input id="file" type="file" accept="image/*,video/*" multiple hidden>
-<dialog id="view"><img alt=""><video controls muted loop playsinline></video></dialog>
+<dialog id="view"><img alt=""><video controls muted loop playsinline></video><div id="viewcap"></div></dialog>
 
 <script>
 /* ===== แก้ตรงนี้ได้ ===== */
@@ -64,6 +74,9 @@ const isMedia = n => isImage(n) || isVideo(n);
 /* เรียงตามเลขในชื่อไฟล์ เลขมากอยู่บน */
 const byName = (a, b) => a.name.localeCompare(b.name, undefined, {numeric:true});
 const onGitHub = location.hostname.endsWith(".github.io");
+
+const title = a => a.name.replace(/\.[^.]+$/, "");
+const caption = a => LABEL + a.no + " · " + title(a);
 
 let art = [];          // ภาพนิ่ง {src, name, ratio, no} เรียงจากเก่าไปใหม่
 let all = [];          // ภาพและวิดีโอทั้งหมด
@@ -86,7 +99,9 @@ function at(i){
 }
 
 const big = $("#view img"), player = $("#view video");
-function open(src, video){
+function open(a){
+  const {src, video} = a;
+  $("#viewcap").textContent = caption(a);
   big.hidden = !!video; player.hidden = !video;
   if(video){ player.src = src; player.muted = true; player.play().catch(() => {}); }
   else big.src = src;
@@ -123,7 +138,7 @@ function draw(){
     el.style.transform = `translate(${b.x - b.w/2}px, ${-b.h/2}px)`;
   });
   const mid = box[N + Math.round(frac)];
-  $("#label").textContent = LABEL + mid.item.no;
+  $("#label").textContent = caption(mid.item);
   $("#label").style.top = (H * .45 + H * .34 + 20) + "px";
 }
 
@@ -187,8 +202,12 @@ function tile(a){
   }else{
     el.src = a.src; el.alt = LABEL + a.no; el.loading = "lazy";
   }
-  btn.onclick = () => open(a.src, a.video);
-  btn.append(el);
+  btn.onclick = () => open(a);
+  const cap = document.createElement("span");
+  cap.className = "cap"; cap.textContent = caption(a);
+  btn.title = a.name;
+  btn.dataset.no = a.no; btn.dataset.name = title(a).toLowerCase();
+  btn.append(el, cap);
   return btn;
 }
 
@@ -214,7 +233,7 @@ async function render(files){
   slides = art.length ? Array.from({length: 11}, () => {
     const img = document.createElement("img");
     img.className = "slide"; img.alt = ""; img.draggable = false;
-    img.onclick = () => { if(moved < 8) open(img.dataset.src); };
+    img.onclick = () => { if(moved < 8) open(art.find(a => a.src === img.dataset.src)); };
     return img;
   }) : [];
   $("#stage").replaceChildren(...slides);
@@ -227,8 +246,28 @@ async function render(files){
   if(!art.length) $("#label").textContent = "";
   $("#total").textContent = all.length ? "fanArt total: " + all.length : "";
   $("#empty").hidden = all.length > 0;
+  $("#search").hidden = !all.length;
+  find();
   ready();
 }
+
+/* ค้นหา: เลข NO ตรงตัวก่อน ถ้าไม่เจอจึงค้นจากชื่อไฟล์ */
+function find(){
+  const q = $("#search").value.trim().toLowerCase().replace(/^(fanart\s*)?(no\.?\s*:?|#)\s*/, "");
+  const tiles = [...document.querySelectorAll(".grid button")];
+  document.body.classList.toggle("searching", !!q);
+  const exact = /^\d+$/.test(q) && tiles.some(b => +b.dataset.no === +q);
+  tiles.forEach(b => b.hidden = !!q && !(exact ? +b.dataset.no === +q : b.dataset.name.includes(q)));
+  const has = id => !!$(id + " button:not([hidden])");
+  $("#videos").hidden = !has("#reel");
+  $("#works").hidden = !has("#wall");
+  $("#none").hidden = !q || has("#reel") || has("#wall");
+}
+$("#search").oninput = () => {
+  find();
+  const hero = $("#hero");
+  if($("#search").value.trim()) scrollTo({top: hero.offsetHeight - 40});
+};
 
 /* บน GitHub Pages: อ่านรายชื่อไฟล์ในโฟลเดอร์ art อัตโนมัติ */
 async function loadFromGitHub(){
